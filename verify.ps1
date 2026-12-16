@@ -91,6 +91,39 @@ foreach ($method in [Enum]::GetValues([Game.Pathfind.PathMethod])) {
     if ($disallow.Invoke($executor,$arguments)) { throw "Vanilla rejected the restored $method specification" }
 }
 
+# The lane graph preserves its edge IDs for edits. The endpoint filter must
+# still reject explicit path targets that would start inside a masked driveway.
+$endpoint = $mod.GetType('CenterlineGuard.GraphFilter+EndpointMethods', $true)
+$endpointCtor = $endpoint.GetConstructors($instance) | Where-Object { $_.GetParameters().Count -eq 4 }
+$rejects = $endpoint.GetMethod('Rejects', $instance)
+$pedestrian = [Game.Pathfind.PathMethod]::Pedestrian
+$bicycle = [Game.Pathfind.PathMethod]::Bicycle
+$primaryFlags = [Game.Pathfind.EdgeFlags]::Forward
+$secondaryFlags = $primaryFlags -bor [Game.Pathfind.EdgeFlags]::Secondary
+$primaryOnly = $endpointCtor.Invoke([object[]]@($motor, $pedestrian, [Game.Pathfind.PathMethod]0, $road))
+$secondaryOnly = $endpointCtor.Invoke([object[]]@([Game.Pathfind.PathMethod]0, $road, $motor, $track))
+$both = $endpointCtor.Invoke([object[]]@($motor, [Game.Pathfind.PathMethod]0, $motor, $bicycle))
+
+function Check-Endpoint($restriction, [Game.Pathfind.PathMethod]$requested, [Game.Pathfind.EdgeFlags]$flags, [bool]$expected) {
+    $actual = $rejects.Invoke($restriction, [object[]]@($requested, $flags))
+    if ($actual -ne $expected) { throw "Unexpected endpoint decision for $requested with $flags. Expected rejection=$expected." }
+}
+
+foreach ($method in [Enum]::GetValues([Game.Pathfind.PathMethod])) {
+    $blocked = ([int]$method -band [int]$motor) -ne 0
+    Check-Endpoint $primaryOnly $method $primaryFlags $blocked
+    Check-Endpoint $primaryOnly $method $secondaryFlags $false
+    Check-Endpoint $secondaryOnly $method $primaryFlags $false
+    Check-Endpoint $secondaryOnly $method $secondaryFlags $blocked
+    Check-Endpoint $both $method $primaryFlags $blocked
+    Check-Endpoint $both $method $secondaryFlags $blocked
+}
+Check-Endpoint $primaryOnly ($road -bor $pedestrian) $primaryFlags $false
+Check-Endpoint $secondaryOnly ($road -bor $track) $secondaryFlags $false
+Check-Endpoint $both ($road -bor $bicycle) $secondaryFlags $false
+Check-Endpoint $both ($road -bor $bicycle) $primaryFlags $true
+Check-Endpoint $both ($road -bor $track) $secondaryFlags $true
+
 $null = [Reflection.Assembly]::LoadFrom((Join-Path $managed 'Colossal.Mono.Cecil.dll'))
 $resolver = [Colossal.Mono.Cecil.DefaultAssemblyResolver]::new()
 $resolver.AddSearchDirectory($managed)
@@ -123,6 +156,36 @@ try {
             throw "Installed game modification queue has no $operation"
         }
     }
+    $setup = $game.GetType('Game.Simulation.PathfindSetupSystem').Methods | Where-Object Name -eq CompleteSetup
+    $preparedSignature = 'PathfindAction,Entity,JobHandle,UInt32,Object,Boolean'
+    $preparedCalls = @($setup.Body.Instructions | Where-Object {
+        $_.Operand.DeclaringType.FullName -eq 'Game.Pathfind.PathfindQueueSystem' -and $_.Operand.Name -eq 'Enqueue' -and
+        ($_.Operand.Parameters.ParameterType.Name -join ',') -eq $preparedSignature
+    })
+    $setupCompletion = @($setup.Body.Instructions | Where-Object {
+        $_.Operand.DeclaringType.FullName -eq 'Unity.Jobs.JobHandle' -and $_.Operand.Name -eq 'Complete'
+    })
+    if ($preparedCalls.Count -ne 1 -or $setupCompletion.Count -eq 0 -or $setupCompletion[0].Offset -ge $preparedCalls[0].Offset) {
+        throw 'Installed game did not complete path setup before the prepared path enqueue call'
+    }
+    $graphMethods = $module.GetType('CenterlineGuard.GraphFilter').Methods
+    $preparedPrefix = $graphMethods | Where-Object Name -eq FilterPreparedPath
+    if (($preparedPrefix.Parameters.ParameterType.Name -join ',') -ne 'PathfindQueueSystem,PathfindAction,JobHandle' -or
+        ($preparedPrefix.Parameters.Name -join ',') -ne '__instance,__0,__2' -or $preparedPrefix.ReturnType.Name -ne 'Void') {
+        throw 'Endpoint filter must accept the native instance, action and dependency without replacing enqueue'
+    }
+    foreach ($field in 'm_StartTargets','m_EndTargets') {
+        if ($preparedPrefix.Body.Instructions.Operand.Name -notcontains $field) {
+            throw "Endpoint filter omitted $field"
+        }
+    }
+    $load = $module.GetType('CenterlineGuard.Mod').Methods | Where-Object Name -eq OnLoad
+    $registeredHooks = @($load.Body.Instructions | Where-Object { $_.OpCode.Name -eq 'ldstr' } | ForEach-Object Operand)
+    foreach ($hook in 'BeginPreparedPaths','EndPreparedPaths','FilterPreparedPath') {
+        if ($graphMethods.Name -notcontains $hook -or $registeredHooks -notcontains $hook) {
+            throw "Missing scoped endpoint hook $hook"
+        }
+    }
     $wrappers = $module.GetType('CenterlineGuard.GraphFilter').Methods | Where-Object Name -eq Enqueue
     foreach ($name in 'CreateAction','UpdateAction') {
         $wrapper = $wrappers | Where-Object { $_.Parameters[1].ParameterType.Name -eq $name }
@@ -137,7 +200,7 @@ try {
         $expectedOrder = if ($name -eq 'CreateAction') { 'CreateAction,UpdateAction' } else { 'UpdateAction' }
         if (($enqueued -join ',') -ne $expectedOrder) { throw "Unexpected modification order in $name" }
     }
-    Write-Output "Resolved $($types.Count) types and $($members.Count) members. Verified both graph specifications, native FIFO create/update, and vanilla path rejections."
+    Write-Output "Resolved $($types.Count) types and $($members.Count) members. Verified graph specifications, FIFO create/update, and filtering completed path endpoints before enqueue."
 } finally {
     $module.Dispose()
     $resolver.Dispose()

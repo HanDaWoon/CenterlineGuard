@@ -7,10 +7,11 @@ using Game.Modding;
 using Game.Pathfind;
 using Game.Simulation;
 using HarmonyLib;
+using Unity.Entities;
 using Unity.Jobs;
 using UnityEngine;
 
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
 
 namespace CenterlineGuard
 {
@@ -29,8 +30,16 @@ namespace CenterlineGuard
                     prefix: new HarmonyMethod(typeof(GraphFilter), nameof(GraphFilter.ClearWorld)));
                 harmony.Patch(AccessTools.Method(typeof(PathfindQueueSystem), "OnDestroy"),
                     prefix: new HarmonyMethod(typeof(GraphFilter), nameof(GraphFilter.ClearWorld)));
+                // Other mods can wrap the setup call to Enqueue. Observe the original
+                // queue method while setup is active so those wrappers still run.
+                harmony.Patch(AccessTools.Method(typeof(PathfindSetupSystem), "CompleteSetup"),
+                    prefix: new HarmonyMethod(typeof(GraphFilter), nameof(GraphFilter.BeginPreparedPaths)),
+                    finalizer: new HarmonyMethod(typeof(GraphFilter), nameof(GraphFilter.EndPreparedPaths)));
+                harmony.Patch(AccessTools.Method(typeof(PathfindQueueSystem), "Enqueue", new[] {
+                        typeof(PathfindAction), typeof(Entity), typeof(JobHandle), typeof(uint), typeof(object), typeof(bool) }),
+                    prefix: new HarmonyMethod(typeof(GraphFilter), nameof(GraphFilter.FilterPreparedPath)));
                 updates.UpdateBefore<RepathSystem, CarNavigationSystem>(SystemUpdatePhase.GameSimulation);
-                Debug.Log("[CenterlineGuard] Loaded v1.0.1.");
+                Debug.Log("[CenterlineGuard] Loaded v1.0.2.");
             }
             catch
             {
