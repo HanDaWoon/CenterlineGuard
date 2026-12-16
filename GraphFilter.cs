@@ -40,7 +40,9 @@ namespace CenterlineGuard
                 bool secondary = (targetFlags & EdgeFlags.Secondary) != 0;
                 var removed = secondary ? removedSecondary : removedPrimary;
                 var allowed = secondary ? allowedSecondary : allowedPrimary;
-                return (requested & removed) != 0 && (requested & allowed) == 0;
+                // Explicit targets are resolved by edge ID. A taxi or medium-road
+                // request can name an edge that formerly advertised Road only.
+                return removed != 0 && (requested & Motor) != 0 && (requested & allowed) == 0;
             }
         }
 
@@ -228,7 +230,7 @@ namespace CenterlineGuard
                     if ((current.m_LaneFlags & CarLaneFlags.Obsolete) != 0) continue;
                     if (current.m_Lane != target.m_Entity)
                     {
-                        if (fallback.m_Entity == Entity.Null)
+                        if (kept == 0 && fallback.m_Entity == Entity.Null)
                             fallback = TryCurrentOrigin(city, methods, manager, target, current);
                         continue;
                     }
@@ -259,7 +261,8 @@ namespace CenterlineGuard
                 !manager.HasComponent<Owner>(lane) || !manager.HasComponent<PrefabRef>(lane)) return default;
 
             Entity road = manager.GetComponentData<Owner>(lane).m_Owner;
-            if (!manager.HasComponent<Road>(road) || !manager.HasBuffer<SubLane>(road)) return default;
+            if (!manager.HasComponent<Road>(road) || manager.HasComponent<Deleted>(road) ||
+                manager.HasComponent<Temp>(road) || !manager.HasBuffer<SubLane>(road)) return default;
             var carLane = manager.GetComponentData<CarLane>(lane);
             if (carLane.m_BlockageEnd >= carLane.m_BlockageStart) return default;
             Entity prefab = manager.GetComponentData<PrefabRef>(lane).m_Prefab;

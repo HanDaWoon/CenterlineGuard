@@ -124,6 +124,22 @@ Check-Endpoint $both ($road -bor $bicycle) $secondaryFlags $false
 Check-Endpoint $both ($road -bor $bicycle) $primaryFlags $true
 Check-Endpoint $both ($road -bor $track) $secondaryFlags $true
 
+# An explicit ID bypasses normal edge-method selection. Even a different
+# motor method must not seed a masked edge. Keep remaining modes and sides.
+$motors = [Game.Pathfind.PathMethod[]]@('Road','MediumRoad','Taxi','Offroad')
+foreach ($removed in $motors) {
+    $masked = $endpointCtor.Invoke([object[]]@($removed, $pedestrian, $removed, $track))
+    foreach ($requested in $motors) {
+        Check-Endpoint $masked $requested $primaryFlags $true
+        Check-Endpoint $masked $requested $secondaryFlags $true
+        Check-Endpoint $masked ($requested -bor $pedestrian) $primaryFlags $false
+        Check-Endpoint $masked ($requested -bor $track) $secondaryFlags $false
+        Check-Endpoint $masked ($requested -bor $track) $primaryFlags $true
+        Check-Endpoint $masked ($requested -bor $pedestrian) $secondaryFlags $true
+    }
+}
+Write-Output 'Verified explicit endpoints across primary/secondary edges, motor methods and mixed-mode requests.'
+
 $null = [Reflection.Assembly]::LoadFrom((Join-Path $managed 'Colossal.Mono.Cecil.dll'))
 $resolver = [Colossal.Mono.Cecil.DefaultAssemblyResolver]::new()
 $resolver.AddSearchDirectory($managed)

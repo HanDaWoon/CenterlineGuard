@@ -12,6 +12,10 @@ Add the mod to the active playset and load a city. It works automatically with e
 
 The mod detects the game's painted centerline elements, including dashed highway markings and Road Builder roads that reuse those elements. Custom paint placed as a decorative decal falls outside that detection. A vehicle already using a crossing connector may complete that maneuver. Vehicles with a crossing ahead can ask the game for a replacement route. The mod stores no custom city save data.
 
+## 1.0.3
+
+The endpoint check also covers a vehicle requesting a different driving mode from the one originally registered for the crossing lane. Deleted roads and temporary road previews cannot serve as fallback origins.
+
 ## 1.0.2
 
 - Filters restricted crossing lanes from the game's start and destination candidates. This addresses repeated reroutes that could leave a vehicle stopped with a flashing route at a driveway.

@@ -83,10 +83,10 @@ namespace CenterlineGuard
         internal bool Crosses(Entity connector)
         {
             if (!carLanes.HasComponent(connector) || deleted.HasComponent(connector) || temporary.HasComponent(connector) ||
-                !owners.TryGetComponent(connector, out var owner) || !curves.TryGetComponent(connector, out var curve)) return false;
+                !owners.TryGetComponent(connector, out var owner)) return false;
 
             var stripes = GetMarkings(owner.m_Owner);
-            if (stripes == null) return false;
+            if (stripes == null || !curves.TryGetComponent(connector, out var curve)) return false;
             var path = curve.m_Bezier;
             var bounds = MathUtils.Bounds(path);
             var horizontal = path.xz;
@@ -98,12 +98,12 @@ namespace CenterlineGuard
 
         private List<Marking> GetMarkings(Entity road)
         {
+            if (markings.TryGetValue(road, out var stripes)) return stripes;
+
             // Intersections have node-owned lanes. Ignore those so a legal
             // junction turn remains available to vehicles sent around a block.
             if (!edges.HasComponent(road) || !roads.HasComponent(road) || deleted.HasComponent(road) ||
                 temporary.HasComponent(road) || prefabs == null) return null;
-            if (markings.TryGetValue(road, out var stripes)) return stripes;
-
             if (subLanes.TryGetBuffer(road, out var lanes))
             {
                 for (int i = 0; i < lanes.Length; i++)
