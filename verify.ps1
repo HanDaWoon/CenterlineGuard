@@ -47,6 +47,19 @@ Write-Output 'Paint names and synthetic driveway geometry passed.'
 
 # Invoke both the compiled mutation and the game's actual connection predicate.
 $graph = $mod.GetType('CenterlineGuard.GraphFilter', $true)
+$canReuse = $graph.GetMethod('CanReuseOrigin',$binding).CreateDelegate([Func[Game.Net.CarLane,bool]])
+$candidate = [Game.Net.CarLane]::new()
+$candidate.m_Flags = [Game.Net.CarLaneFlags]::Forward
+foreach ($point in 0..255) {
+    $candidate.m_BlockageStart = $point
+    $candidate.m_BlockageEnd = $point
+    if ($canReuse.Invoke($candidate)) { throw "Fallback accepted a point closure at $point." }
+}
+$candidate.m_BlockageEnd = 0
+if (!$canReuse.Invoke($candidate)) { throw 'A legal fallback must remain available.' }
+$candidate.m_Flags = $candidate.m_Flags -bor [Game.Net.CarLaneFlags]::Forbidden
+if ($canReuse.Invoke($candidate)) { throw 'A fallback cannot start on a prohibited lane.' }
+Write-Output 'Verified 256 point closures, an open lane and a prohibited fallback origin.'
 $filter = $graph.GetMethod('StripMotor', $binding)
 $losesEdge = $graph.GetMethod('LosesEdge', $binding).CreateDelegate(
     [Func[Game.Pathfind.PathMethod,Game.Pathfind.PathMethod,bool]])
@@ -154,6 +167,15 @@ try {
         if ($null -eq $reference.Resolve()) { throw "Unresolved reference $reference" }
     }
     $game = $resolver.Resolve(($module.AssemblyReferences | Where-Object Name -eq Game)).MainModule
+    # The transpiler expects a unique queue call for each native modification.
+    $lanes = $game.GetType('Game.Pathfind.LanesModifiedSystem').Methods | Where-Object Name -eq OnUpdate
+    foreach ($kind in 'CreateAction','UpdateAction','DeleteAction') {
+        $sites = @($lanes.Body.Instructions | Where-Object {
+            $_.Operand.Name -eq 'Enqueue' -and $_.Operand.DeclaringType.FullName -eq 'Game.Pathfind.PathfindQueueSystem' -and
+            ($_.Operand.Parameters.ParameterType.Name -join ',') -eq "$kind,JobHandle"
+        })
+        if ($sites.Count -ne 1) { throw "Unexpected number of native calls to Enqueue($kind,JobHandle)." }
+    }
     $job = $game.GetType('Game.Pathfind.ModificationJobs/CreateEdgesJob').Methods | Where-Object Name -eq Execute
     foreach ($field in 'm_Specification','m_SecondarySpecification') {
         $check = $job.Body.Instructions | Where-Object {
@@ -185,6 +207,8 @@ try {
         throw 'Installed game did not complete path setup before the prepared path enqueue call'
     }
     $graphMethods = $module.GetType('CenterlineGuard.GraphFilter').Methods
+    $fallback = $graphMethods | Where-Object Name -eq TryCurrentOrigin
+    if ($fallback.Body.Instructions.Operand.Name -notcontains 'CanReuseOrigin') { throw 'Fallback omitted lane availability checks.' }
     $preparedPrefix = $graphMethods | Where-Object Name -eq FilterPreparedPath
     if (($preparedPrefix.Parameters.ParameterType.Name -join ',') -ne 'PathfindQueueSystem,PathfindAction,JobHandle' -or
         ($preparedPrefix.Parameters.Name -join ',') -ne '__instance,__0,__2' -or $preparedPrefix.ReturnType.Name -ne 'Void') {

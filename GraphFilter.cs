@@ -225,7 +225,8 @@ namespace CenterlineGuard
                     specification.Rejects(methods, target.m_Flags))
                 {
                     if (!currentLocation || !manager.HasComponent<Car>(target.m_Target) ||
-                        !manager.HasComponent<CarCurrentLane>(target.m_Target)) continue;
+                        !manager.HasComponent<CarCurrentLane>(target.m_Target) ||
+                        manager.HasComponent<Deleted>(target.m_Target) || manager.HasComponent<Temp>(target.m_Target)) continue;
                     var current = manager.GetComponentData<CarCurrentLane>(target.m_Target);
                     if ((current.m_LaneFlags & CarLaneFlags.Obsolete) != 0) continue;
                     if (current.m_Lane != target.m_Entity)
@@ -252,6 +253,12 @@ namespace CenterlineGuard
             return filtered;
         }
 
+        // VehicleUtils.GetPathMethods checks road type and size. A manually
+        // created origin must also honor the lane's own closure and prohibition.
+        internal static bool CanReuseOrigin(CarLane lane) =>
+            (lane.m_Flags & Game.Net.CarLaneFlags.Forbidden) == 0 &&
+            lane.m_BlockageStart > lane.m_BlockageEnd;
+
         private static PathTarget TryCurrentOrigin(City city, PathMethod methods, EntityManager manager,
             PathTarget removed, CarCurrentLane current)
         {
@@ -264,7 +271,7 @@ namespace CenterlineGuard
             if (!manager.HasComponent<Road>(road) || manager.HasComponent<Deleted>(road) ||
                 manager.HasComponent<Temp>(road) || !manager.HasBuffer<SubLane>(road)) return default;
             var carLane = manager.GetComponentData<CarLane>(lane);
-            if (carLane.m_BlockageEnd >= carLane.m_BlockageStart) return default;
+            if (!CanReuseOrigin(carLane)) return default;
             Entity prefab = manager.GetComponentData<PrefabRef>(lane).m_Prefab;
             if (!manager.HasComponent<CarLaneData>(prefab) ||
                 (VehicleUtils.GetPathMethods(carLane, manager.GetComponentData<CarLaneData>(prefab)) & methods & Motor) == 0)

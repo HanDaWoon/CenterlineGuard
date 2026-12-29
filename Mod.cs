@@ -11,7 +11,7 @@ using Unity.Entities;
 using Unity.Jobs;
 using UnityEngine;
 
-[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
 
 namespace CenterlineGuard
 {
@@ -39,7 +39,7 @@ namespace CenterlineGuard
                         typeof(PathfindAction), typeof(Entity), typeof(JobHandle), typeof(uint), typeof(object), typeof(bool) }),
                     prefix: new HarmonyMethod(typeof(GraphFilter), nameof(GraphFilter.FilterPreparedPath)));
                 updates.UpdateBefore<RepathSystem, CarNavigationSystem>(SystemUpdatePhase.GameSimulation);
-                Debug.Log("[CenterlineGuard] Loaded v1.0.3.");
+                Debug.Log("[CenterlineGuard] Loaded v1.0.4.");
             }
             catch
             {
